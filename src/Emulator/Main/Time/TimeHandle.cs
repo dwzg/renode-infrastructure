@@ -230,8 +230,7 @@ namespace Antmicro.Renode.Time
             {
                 // The sink's thread must be waiting for a grant in RequestTimeInterval, with nothing that would change the result of that call pending,
                 // so that the state after this block is the same as after GrantTimeInterval followed by the successful RequestTimeInterval.
-                if(!enabled || isBlocking || grantPending || delayGrant || interrupt || returnToSinkThread || !SourceSideActive || !SinkSideActive
-                   || !timeGrantCondition.HasWaiters || !inlineSink.CanExecuteInline)
+                if(!CanExecuteSinkInline)
                 {
                     return false;
                 }
@@ -271,6 +270,29 @@ namespace Antmicro.Renode.Time
                 }
             }
             return true;
+        }
+
+        /// <summary>
+        /// Gets the flag indicating if the sink would not execute anything in a time interval granted now, as long as no event arrives.
+        /// </summary>
+        /// <remarks>
+        /// It is true for a disabled handle (the sink is not informed about granted time) and for a sink implementing
+        /// <see cref="IInlineTimeSink"/> that reports to be idle while its own thread waits for a time grant.
+        /// To be used by <see cref="ITimeSource"/> between granting time intervals.
+        /// </remarks>
+        public bool IsSinkIdle
+        {
+            get
+            {
+                using(MonitorSmartLock.Lock(innerLock))
+                {
+                    if(!enabled)
+                    {
+                        return !DetachRequested;
+                    }
+                    return inlineSink != null && CanExecuteSinkInline && inlineSink.IsIdle;
+                }
+            }
         }
 
         /// <summary>
@@ -941,6 +963,13 @@ namespace Antmicro.Renode.Time
                 DebugHelper.Assert(!sinkSideInProgress, "Trying to save a time handle that processes a time grant");
             }
         }
+
+        /// <summary>
+        /// True if the sink's thread waits for a time grant and nothing that would change the result of its <see cref="RequestTimeInterval"/> call is pending.
+        /// Must be read with <see cref="innerLock"/> taken.
+        /// </summary>
+        private bool CanExecuteSinkInline => enabled && !isBlocking && !grantPending && !delayGrant && !interrupt && !returnToSinkThread
+            && SourceSideActive && SinkSideActive && timeGrantCondition.HasWaiters && inlineSink.CanExecuteInline;
 
         private void NotifyStateChanged()
         {

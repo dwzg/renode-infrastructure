@@ -315,6 +315,9 @@ namespace Antmicro.Renode.Peripherals.CPU
         bool IInlineTimeSink.CanExecuteInline => SupportsExecutionOnTimeSourceThread && cpuThread != null && !isPaused && !isAborted && !disposing
             && !currentHaltedState && !IsSingleStepMode && !DebuggerConnected && !enterStepModeAfterFinishingTimeInterval;
 
+        // ExecuteGrantedInterval executes nothing and only skips the time up to the nearest event of the clock source in these conditions
+        bool IInlineTimeSink.IsIdle => !InDebugMode && !neverWaitForInterrupt && skipInstructions == 0 && machine.Profiler == null && IsWaitingForInterrupt;
+
         void IInlineTimeSink.ExecuteInline(TimeInterval interval)
         {
             DebugHelper.Assert(inlineExecutionThreadId == 0, "The CPU is already executed inline");
@@ -1021,6 +1024,12 @@ namespace Antmicro.Renode.Peripherals.CPU
         /// True if the CPU can be executed by the time source thread (see <see cref="TimeSourceBase.ExecuteSinksOnTimeSourceThread"/>).
         /// </summary>
         protected virtual bool SupportsExecutionOnTimeSourceThread => false;
+
+        /// <summary>
+        /// True if <see cref="ExecuteInstructions"/> called now would execute nothing and return <see cref="ExecutionResult.WaitingForInterrupt"/>.
+        /// Called on the thread that would execute the CPU, when it is not executing.
+        /// </summary>
+        protected virtual bool IsWaitingForInterrupt => false;
 
         protected bool IsSingleStepMode => executionMode == ExecutionMode.SingleStep;
 

@@ -22,6 +22,13 @@ namespace Antmicro.Renode.Time
         void ExecuteInline(TimeInterval interval);
 
         /// <summary>
+        /// Gets the flag indicating if the sink is idle, i.e., if it would not execute anything in a time interval granted now,
+        /// as long as no event (e.g., of a clock source) arrives. Valid only when <see cref="CanExecuteInline"/> is true
+        /// and the sink's own thread is not executing.
+        /// </summary>
+        bool IsIdle { get; }
+
+        /// <summary>
         /// Gets the flag indicating if <see cref="ExecuteInline"/> can be called now.
         /// When it turns false during <see cref="ExecuteInline"/>, the sink's own thread continues.
         /// </summary>

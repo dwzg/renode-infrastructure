@@ -151,6 +151,8 @@ namespace UnitTests
 
             public bool CanExecuteInline { get; set; } = true;
 
+            public bool IsIdle { get; set; }
+
             public bool BreakInline { get; set; }
 
             public TimeInterval ElapsedVirtualTime { get; private set; }
