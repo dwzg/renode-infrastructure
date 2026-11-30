@@ -55,9 +55,14 @@ namespace Antmicro.Renode.Time
         /// </summary>
         public void UnlatchAll()
         {
-            foreach(var h in All)
+            // Same order as `All`, without allocating enumerators (this is called in every sync round).
+            for(var node = notReady.First; node != null; node = node.Next)
             {
-                h.Unlatch();
+                node.Value.Unlatch();
+            }
+            for(var node = ready.First; node != null; node = node.Next)
+            {
+                node.Value.Unlatch();
             }
 
             // After unlatch some handles might be disabled.
