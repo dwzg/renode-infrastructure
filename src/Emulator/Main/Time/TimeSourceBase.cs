@@ -212,11 +212,12 @@ namespace Antmicro.Renode.Time
 
         /// <summary>
         /// Makes the time source thread execute time sinks that support it (see <see cref="IInlineTimeSink"/>) itself, instead of waking their threads.
-        /// Effective only with <see cref="ExecuteInSerial"/>.
+        /// Effective with <see cref="ExecuteInSerial"/> and for a time source with a single sink.
         /// </summary>
         /// <remarks>
-        /// In serial execution only one sink executes at a time, so handing the execution over to the sink's thread and back for every
-        /// grant only adds latency, which dominates with small quanta. The order of execution and the handle protocol are unchanged.
+        /// In serial execution only one sink executes at a time (and a single sink never executes in parallel with another one),
+        /// so handing the execution over to the sink's thread and back for every grant only adds latency, which dominates with
+        /// small quanta. The order of execution and the handle protocol are unchanged.
         /// Sinks fall back to their own threads when they cannot execute inline, e.g., when single-stepping.
         /// </remarks>
         public bool ExecuteSinksOnTimeSourceThread { get; set; }
@@ -786,7 +787,8 @@ namespace Antmicro.Renode.Time
         private void ExecuteGrantPhase(LinkedListNode<TimeHandle> handle, TimeInterval quantum)
         {
             State = TimeSourceState.ReportingElapsedTime;
-            if(ExecuteInSerial && ExecuteSinksOnTimeSourceThread && handle.Value.TryGrantTimeIntervalAndExecuteInline(quantum))
+            // time is granted only when all handles are ready, so a single ready handle is the only one
+            if(ExecuteSinksOnTimeSourceThread && (ExecuteInSerial || handles.Ready.Count == 1) && handle.Value.TryGrantTimeIntervalAndExecuteInline(quantum))
             {
                 return;
             }

@@ -43,9 +43,32 @@ namespace UnitTests
         }
 
         [Test]
-        public void ShouldNotExecuteSinksOnTimeSourceThreadInParallelExecution()
+        public void ShouldNotExecuteManySinksOnTimeSourceThreadInParallelExecution()
         {
             const int roundsCount = 5;
+            using(var masterTimeSource = new MasterTimeSource { ExecuteInSerial = false, ExecuteSinksOnTimeSourceThread = true })
+            {
+                var sinks = new[] { new InlineTimeSink(), new InlineTimeSink() };
+                foreach(var sink in sinks)
+                {
+                    masterTimeSource.RegisterSink(sink);
+                }
+
+                masterTimeSource.Run(roundsCount + 1);
+
+                foreach(var sink in sinks)
+                {
+                    Assert.AreEqual(roundsCount * masterTimeSource.Quantum.Ticks, sink.ElapsedVirtualTime.Ticks);
+                    Assert.AreEqual(0, sink.InlineRounds);
+                    Assert.AreEqual(roundsCount, sink.ThreadRounds);
+                }
+            }
+        }
+
+        [Test]
+        public void ShouldExecuteSingleSinkOnTimeSourceThreadInParallelExecution()
+        {
+            const int roundsCount = 20;
             using(var masterTimeSource = new MasterTimeSource { ExecuteInSerial = false, ExecuteSinksOnTimeSourceThread = true })
             {
                 var sink = new InlineTimeSink();
@@ -54,8 +77,8 @@ namespace UnitTests
                 masterTimeSource.Run(roundsCount + 1);
 
                 Assert.AreEqual(roundsCount * masterTimeSource.Quantum.Ticks, sink.ElapsedVirtualTime.Ticks);
-                Assert.AreEqual(0, sink.InlineRounds);
-                Assert.AreEqual(roundsCount, sink.ThreadRounds);
+                Assert.AreEqual(roundsCount, sink.InlineRounds + sink.ThreadRounds);
+                Assert.GreaterOrEqual(sink.InlineRounds, roundsCount - 2);
             }
         }
 
