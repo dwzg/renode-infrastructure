@@ -119,12 +119,94 @@ namespace UnitTests
             }
         }
 
+        [Test]
+        public void ShouldGrantIdleQuantumWhenAllSinksAreIdle()
+        {
+            using(var masterTimeSource = CreateSourceWithIdleQuantum(quanta: 10))
+            {
+                var sinks = new[] { new InlineTimeSink { IsIdle = true }, new InlineTimeSink { IsIdle = true } };
+                foreach(var sink in sinks)
+                {
+                    masterTimeSource.RegisterSink(sink);
+                }
+                var quantum = masterTimeSource.Quantum;
+
+                // the first round is used to let the sinks' threads wait for a grant
+                masterTimeSource.Run(2);
+                var roundsSoFar = sinks[0].InlineRounds + sinks[0].ThreadRounds;
+                masterTimeSource.RunFor(TimeInterval.FromTicks(100 * quantum.Ticks));
+
+                foreach(var sink in sinks)
+                {
+                    Assert.AreEqual(masterTimeSource.ElapsedVirtualTime.Ticks, sink.ElapsedVirtualTime.Ticks);
+                    Assert.AreEqual(10 * quantum.Ticks, sink.LongestInlineInterval.Ticks);
+                    Assert.LessOrEqual(sink.InlineRounds + sink.ThreadRounds - roundsSoFar, 12);
+                }
+            }
+        }
+
+        [Test]
+        public void ShouldNotGrantIdleQuantumWhenASinkIsNotIdle()
+        {
+            using(var masterTimeSource = CreateSourceWithIdleQuantum(quanta: 10))
+            {
+                var sinks = new[] { new InlineTimeSink { IsIdle = true }, new InlineTimeSink { IsIdle = false } };
+                foreach(var sink in sinks)
+                {
+                    masterTimeSource.RegisterSink(sink);
+                }
+
+                masterTimeSource.Run(20);
+
+                foreach(var sink in sinks)
+                {
+                    Assert.AreEqual(19 * masterTimeSource.Quantum.Ticks, sink.ElapsedVirtualTime.Ticks);
+                    Assert.LessOrEqual(sink.LongestInlineInterval.Ticks, masterTimeSource.Quantum.Ticks);
+                }
+            }
+        }
+
+        [Test]
+        public void ShouldNotGrantIdleQuantumAcrossEvents()
+        {
+            using(var masterTimeSource = CreateSourceWithIdleQuantum(quanta: 10))
+            {
+                var sink = new InlineTimeSink { IsIdle = true };
+                masterTimeSource.RegisterSink(sink);
+                var quantum = masterTimeSource.Quantum;
+
+                // an event in 3.5 quanta: only 3 quanta can be granted at once
+                masterTimeSource.RegisterNearestEventProvider(() => TimeInterval.FromTicks(quantum.Ticks * 7 / 2));
+                masterTimeSource.Run(5);
+                Assert.AreEqual(3 * quantum.Ticks, sink.LongestInlineInterval.Ticks);
+
+                // a delayed action in 4 quanta is executed exactly then, as without the idle quantum
+                var executedAt = TimeInterval.Empty;
+                var now = masterTimeSource.ElapsedVirtualTime;
+                masterTimeSource.RegisterNearestEventProvider(() => TimeInterval.Maximal);
+                masterTimeSource.ExecuteInSyncedState(ts => executedAt = ts.TimeElapsed, new TimeStamp(now + TimeInterval.FromTicks(4 * quantum.Ticks), masterTimeSource.Domain));
+                masterTimeSource.Run(4);
+                Assert.AreEqual((now + TimeInterval.FromTicks(4 * quantum.Ticks)).Ticks, executedAt.Ticks);
+            }
+        }
+
+        private static MasterTimeSource CreateSourceWithIdleQuantum(int quanta)
+        {
+            var source = new MasterTimeSource { ExecuteInSerial = true, ExecuteSinksOnTimeSourceThread = true };
+            source.IdleQuantum = TimeInterval.FromTicks((ulong)quanta * source.Quantum.Ticks);
+            return source;
+        }
+
         private class InlineTimeSink : IInlineTimeSink
         {
             public void ExecuteInline(TimeInterval interval)
             {
                 InlineThreadId = Environment.CurrentManagedThreadId;
                 InlineRounds++;
+                if(interval > LongestInlineInterval)
+                {
+                    LongestInlineInterval = interval;
+                }
                 if(BreakInline)
                 {
                     var half = TimeInterval.FromTicks(interval.Ticks / 2);
@@ -152,6 +234,8 @@ namespace UnitTests
             public bool CanExecuteInline { get; set; } = true;
 
             public bool IsIdle { get; set; }
+
+            public TimeInterval LongestInlineInterval { get; private set; }
 
             public bool BreakInline { get; set; }
 
