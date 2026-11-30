@@ -56,17 +56,24 @@ namespace Antmicro.Renode.Time
         /// </summary>
         public void UnlatchAll()
         {
-            foreach(var h in All)
+            // Same order as `All`, without allocating enumerators (this is called in every sync round).
+            for(var node = NotReady.First; node != null; node = node.Next)
             {
-                h.Unlatch();
+                node.Value.Unlatch();
+            }
+            for(var node = Ready.First; node != null; node = node.Next)
+            {
+                node.Value.Unlatch();
             }
 
             // After unlatch some handles might be disabled.
             // Disabling not ready handles make them ready.
             // We need to update list to reflect changes.
-            foreach(var node in NotReady.Nodes())
+            for(var node = NotReady.First; node != null;)
             {
+                var next = node.Next;
                 UpdateHandle(node);
+                node = next;
             }
         }
 
@@ -168,8 +175,9 @@ namespace Antmicro.Renode.Time
 
         private void InnerLatchAndCollectGarbage(ref bool wasLocked, LinkedList<TimeHandle> list)
         {
-            foreach(var node in list.Nodes())
+            for(var node = list.First; node != null;)
             {
+                var next = node.Next;
                 node.Value.Latch();
 
                 if(node.Value.DetachRequested)
@@ -181,6 +189,7 @@ namespace Antmicro.Renode.Time
                     list.Remove(node);
                     node.Value.Unlatch();
                 }
+                node = next;
             }
         }
 
