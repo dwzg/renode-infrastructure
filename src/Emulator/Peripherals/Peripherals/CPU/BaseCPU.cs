@@ -314,7 +314,9 @@ namespace Antmicro.Renode.Peripherals.CPU
             inlineExecutionThreadId = Environment.CurrentManagedThreadId;
             try
             {
+                // the executed code sees the same thread-specific context as on the CPU thread
                 using(TimeDomainsManager.Instance.OverrideCurrentThread(VirtualTimeStampProvider))
+                using(PseudorandomNumberGenerator.OverrideCurrentThreadStream(cpuThread?.Name))
                 {
                     ExecuteGrantedInterval(interval, singleStep: false, skipThisRound: false);
                 }
