@@ -890,7 +890,7 @@ namespace Antmicro.Renode.Peripherals.Bus
 
         public void Dispose()
         {
-            cachedCpuId.Dispose();
+            cachedCpu.Dispose();
             threadLocalContext.Dispose();
             globalLookup.Dispose();
             foreach(var lookup in localLookups.Values)
@@ -1652,13 +1652,14 @@ namespace Antmicro.Renode.Peripherals.Bus
             }
             /*
              * Because getting cpu id can possibly be a heavy operation, we cache the
-             * obtained ID in the thread local storage. Note that we assume here that the
-             * thread with such storage won't be used for another purposes than it was
-             * used originally (i.e. cpu loop).
+             * obtained CPU in the thread local storage. The cached CPU is validated before
+             * use, as a thread does not have to stay dedicated to a single CPU (e.g., the
+             * time source thread can execute CPUs, see TimeSourceBase.ExecuteSinksOnTimeSourceThread).
              */
-            if(cachedCpuId.IsValueCreated)
+            var cached = cachedCpu.Value;
+            if(cached.Cpu != null && cached.Cpu.OnPossessedThread)
             {
-                cpuId = cachedCpuId.Value;
+                cpuId = cached.Id;
                 return true;
             }
 
@@ -1678,7 +1679,7 @@ namespace Antmicro.Renode.Peripherals.Bus
                         continue;
                     }
                     cpuId = entry.Key;
-                    cachedCpuId.Value = cpuId;
+                    cachedCpu.Value = (cpu, cpuId);
                     return true;
                 }
                 cpu = default(ICPU);
@@ -2364,7 +2365,7 @@ namespace Antmicro.Renode.Peripherals.Bus
             pcCache.Invalidate();
             globalLookup = new SymbolLookup();
             localLookups = new Dictionary<ICPU, SymbolLookup>();
-            cachedCpuId = new ThreadLocal<int>();
+            cachedCpu = new ThreadLocal<(ICPU Cpu, int Id)>();
             peripheralsCollectionByContext = new ContextKeyDictionary<PeripheralCollection, IReadOnlyPeripheralCollection>(() => new PeripheralCollection(this));
             lockedPeripherals = new HashSet<IPeripheral>();
             lockedRangesCollectionByContext = new ContextKeyDictionary<MinimalRangesCollection, IReadOnlyMinimalRangesCollection>(() => new MinimalRangesCollection());
@@ -2638,7 +2639,7 @@ namespace Antmicro.Renode.Peripherals.Bus
         private ThreadLocalContext threadLocalContext;
 
         [Constructor]
-        private ThreadLocal<int> cachedCpuId;
+        private ThreadLocal<(ICPU Cpu, int Id)> cachedCpu;
 
         private int unexpectedReads;
         private HashSet<string> pausingTags;
