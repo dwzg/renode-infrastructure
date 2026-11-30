@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2010-2018 Antmicro
+// Copyright (c) 2010-2026 Antmicro
 //
 // This file is licensed under the MIT License.
 // Full license text is available in 'licenses/MIT.txt'.
@@ -26,6 +26,11 @@ namespace Antmicro.Renode.Time
         /// <param name="virtualTimeStamp">Virtual time stamp.</param>
         public bool TryGetVirtualTimeStamp(out TimeStamp virtualTimeStamp)
         {
+            if(currentThreadOverride != null)
+            {
+                virtualTimeStamp = currentThreadOverride();
+                return true;
+            }
             if(!timeGetters.TryGetValue(Thread.CurrentThread.ManagedThreadId, out var timestampGenerator))
             {
                 virtualTimeStamp = default(TimeStamp);
@@ -45,6 +50,20 @@ namespace Antmicro.Renode.Time
         }
 
         /// <summary>
+        /// Temporarily overrides the time stamp provider of the current thread, until the returned scope is disposed.
+        /// </summary>
+        /// <remarks>
+        /// Used when a thread executes code on behalf of another time sink, e.g., a CPU executed on the time source thread.
+        /// Overrides can be nested. The scope is a struct, so overriding does not allocate.
+        /// </remarks>
+        public OverrideScope OverrideCurrentThread(Func<TimeStamp> f)
+        {
+            var previous = currentThreadOverride;
+            currentThreadOverride = f;
+            return new OverrideScope(previous);
+        }
+
+        /// <summary>
         /// Unregisters a time stamp provider for the current thread.
         /// </summary>
         public void UnregisterCurrentThread()
@@ -60,6 +79,10 @@ namespace Antmicro.Renode.Time
         {
             get
             {
+                if(currentThreadOverride != null)
+                {
+                    return currentThreadOverride();
+                }
                 if(!timeGetters.TryGetValue(Thread.CurrentThread.ManagedThreadId, out var timestampGenerator))
                 {
                     throw new ArgumentException($"Tried to obtain a virtual time stamp of an unregistered thread: '{Thread.CurrentThread.Name}'/{Thread.CurrentThread.ManagedThreadId}");
@@ -74,5 +97,23 @@ namespace Antmicro.Renode.Time
         }
 
         private readonly ConcurrentDictionary<int, Func<TimeStamp>> timeGetters;
+
+        [ThreadStatic]
+        private static Func<TimeStamp> currentThreadOverride;
+
+        public readonly struct OverrideScope : IDisposable
+        {
+            public OverrideScope(Func<TimeStamp> previous)
+            {
+                this.previous = previous;
+            }
+
+            public void Dispose()
+            {
+                currentThreadOverride = previous;
+            }
+
+            private readonly Func<TimeStamp> previous;
+        }
     }
 }
