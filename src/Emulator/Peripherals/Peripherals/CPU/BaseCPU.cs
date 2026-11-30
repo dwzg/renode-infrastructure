@@ -875,7 +875,8 @@ namespace Antmicro.Renode.Peripherals.CPU
                             this.Trace();
                             var instructionsToSkip = Math.Min(InstructionsToNearestLimit(), instructionsLeftThisRound);
 
-                            virtualTimeAhead = machine.LocalTimeSource.ElapsedVirtualHostTimeDifference;
+                            // AdvanceImmediately is checked first, as calculating the time difference takes a lock
+                            virtualTimeAhead = machine.LocalTimeSource.AdvanceImmediately ? TimeInterval.Empty : machine.LocalTimeSource.ElapsedVirtualHostTimeDifference;
                             if(!machine.LocalTimeSource.AdvanceImmediately && virtualTimeAhead.Ticks > 0 && instructionsToSkip > 0)
                             {
                                 // Don't fall behind realtime by sleeping
@@ -913,7 +914,7 @@ namespace Antmicro.Renode.Peripherals.CPU
                 // sleep to make up the difference.
                 // However, if pause was requested, we want to exit as soon as possible without sleeping,
                 // because it was requested from interactive context (e.g. "pause" monitor command).
-                virtualTimeAhead = machine.LocalTimeSource.ElapsedVirtualHostTimeDifference;
+                virtualTimeAhead = machine.LocalTimeSource.AdvanceImmediately ? TimeInterval.Empty : machine.LocalTimeSource.ElapsedVirtualHostTimeDifference;
                 if(!machine.LocalTimeSource.AdvanceImmediately && virtualTimeAhead.Ticks > 0 && !isPaused)
                 {
                     // Ignore the return value, if the sleep is interrupted we'll make up any extra
