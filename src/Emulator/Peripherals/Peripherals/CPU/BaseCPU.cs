@@ -805,6 +805,14 @@ namespace Antmicro.Renode.Peripherals.CPU
                 return CpuResult.NothingExecuted;
             }
 
+            return ExecuteGrantedInterval(interval, singleStep, skipThisRound);
+        }
+
+        /// <summary>
+        /// Executes the time interval granted by the time handle and reports back to it.
+        /// </summary>
+        private CpuResult ExecuteGrantedInterval(TimeInterval interval, bool singleStep, bool skipThisRound)
+        {
             using(performanceInMips.Seal())
             {
                 this.Trace($"CPU thread body running... granted {interval.Ticks} ticks");
