@@ -680,6 +680,22 @@ namespace Antmicro.Renode.Peripherals.CPU
 
         protected override bool SupportsExecutionOnTimeSourceThread => true;
 
+        protected override bool IsWaitingForInterrupt
+        {
+            get
+            {
+                // things done by ExecuteInstructions before executing the CPU must not be pending
+                if(TlibIsIdle == null || !actionsToExecuteOnCpuThread.IsEmpty || pendingTranslationCacheClearing)
+                {
+                    return false;
+                }
+                lock(executionLock)
+                {
+                    return TlibIsIdle() != 0;
+                }
+            }
+        }
+
         public string GetCurrentLLVMTriple(out ulong pc)
         {
             lock(executionLock)
@@ -2302,6 +2318,9 @@ namespace Antmicro.Renode.Peripherals.CPU
 
         [Import]
         private readonly Func<int, int> TlibExecute;
+
+        [Import(Optional = true)]
+        private readonly Func<int> TlibIsIdle;
 
         [Import]
         private readonly Func<IntPtr, int, int> TlibAtomicMemoryStateInit;
