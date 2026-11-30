@@ -396,16 +396,11 @@ namespace Antmicro.Renode.Time
                 {
                     this.Trace($"Iteration start: unblocking {handles.NotReady.Count} handles");
 
-                    var executor = new PhaseExecutor<LinkedListNode<TimeHandle>>();
-
-                    if(ExecuteInSerial)
+                    // We only test in serial execution to ensure determinism
+                    if(!ExecuteInSerial || AreAllReadyForUnblock(handles.NotReady))
                     {
-                        // We only test in serial execution to ensure determinism
-                        executor.RegisterTestPhase(ExecuteReadyForUnblockTestPhase);
+                        ExecuteUnblockAndWaitPhases(handles.NotReady);
                     }
-                    executor.RegisterPhase(ExecuteUnblockPhase);
-                    executor.RegisterPhase(ExecuteWaitPhase);
-                    executor.Execute(handles.NotReady.Nodes(), ExecuteInSerial);
 
                     virtualTimeElapsed = ElapsedVirtualTime - elapsedVirtualTimeAtStart;
                 }
@@ -417,10 +412,7 @@ namespace Antmicro.Renode.Time
                 {
                     this.Trace($"Iteration start: granting {handles.Ready.Count} handles {toRunFor} of time");
 
-                    var executor = new PhaseExecutor<LinkedListNode<TimeHandle>>();
-                    executor.RegisterPhase(s => ExecuteGrantPhase(s, toRunFor));
-                    executor.RegisterPhase(ExecuteWaitPhase);
-                    executor.Execute(handles.Ready.Nodes(), ExecuteInSerial);
+                    ExecuteGrantAndWaitPhases(handles.Ready, toRunFor);
 
                     virtualTimeElapsed = ElapsedVirtualTime - elapsedVirtualTimeAtStart;
                     DebugHelper.Assert(virtualTimeElapsed <= toRunFor, "Some handle ran for more time than allocated");
@@ -697,6 +689,86 @@ namespace Antmicro.Renode.Time
             }
         }
 
+        // The phase methods below run once per sync round, so they iterate the handles directly
+        // instead of using delegates and enumerators, which would allocate in every round.
+        // In serial execution all phases are executed for one handle before moving to the next one;
+        // otherwise each phase is executed for all handles before moving to the next phase.
+        // The next node is read before executing a phase, as the wait phase can move the current
+        // node to another list (see HandlesCollection.UpdateHandle).
+
+        private void ExecuteGrantAndWaitPhases(LinkedList<TimeHandle> list, TimeInterval interval)
+        {
+            if(ExecuteInSerial)
+            {
+                for(var node = list.First; node != null;)
+                {
+                    var next = node.Next;
+                    ExecuteGrantPhase(node, interval);
+                    ExecuteWaitPhase(node);
+                    node = next;
+                }
+                return;
+            }
+
+            for(var node = list.First; node != null;)
+            {
+                var next = node.Next;
+                ExecuteGrantPhase(node, interval);
+                node = next;
+            }
+            ExecuteWaitPhaseForAll(list);
+        }
+
+        private void ExecuteUnblockAndWaitPhases(LinkedList<TimeHandle> list)
+        {
+            if(ExecuteInSerial)
+            {
+                for(var node = list.First; node != null;)
+                {
+                    var next = node.Next;
+                    ExecuteUnblockPhase(node);
+                    ExecuteWaitPhase(node);
+                    node = next;
+                }
+                return;
+            }
+
+            for(var node = list.First; node != null;)
+            {
+                var next = node.Next;
+                ExecuteUnblockPhase(node);
+                node = next;
+            }
+            ExecuteWaitPhaseForAll(list);
+        }
+
+        private void ExecuteWaitPhaseForAll(LinkedList<TimeHandle> list)
+        {
+            for(var node = list.First; node != null;)
+            {
+                var next = node.Next;
+                ExecuteWaitPhase(node);
+                node = next;
+            }
+        }
+
+        /// <summary>
+        /// Tests the handles for readiness to be unblocked, stopping at the first one that is not ready.
+        /// </summary>
+        private bool AreAllReadyForUnblock(LinkedList<TimeHandle> list)
+        {
+            for(var node = list.First; node != null;)
+            {
+                var next = node.Next;
+                if(!ExecuteReadyForUnblockTestPhase(node))
+                {
+                    return false;
+                }
+                node = next;
+            }
+            return true;
+        }
+
         /// <summary>
         /// Grants time interval to a single handle.
         /// </summary>
@@ -891,93 +963,6 @@ namespace Antmicro.Renode.Time
             private volatile int highPriorityRequestPendingCounter;
 
             private readonly object innerLock;
-        }
-
-        /// <summary>
-        /// Allows to execute registered actions in serial or in parallel.
-        /// </summary>
-        private class PhaseExecutor<T>
-        {
-            public PhaseExecutor()
-            {
-                testPhases = new List<Func<T, Boolean>>();
-                phases = new List<Action<T>>();
-            }
-
-            public void RegisterPhase(Action<T> action)
-            {
-                phases.Add(action);
-            }
-
-            public void RegisterTestPhase(Func<T, Boolean> predicate)
-            {
-                testPhases.Add(predicate);
-            }
-
-            public void ExecuteInSerial(IEnumerable<T> targets)
-            {
-                if(phases.Count == 0)
-                {
-                    return;
-                }
-                if(!ExecuteTestPhase(targets))
-                {
-                    return;
-                }
-
-                foreach(var target in targets)
-                {
-                    foreach(var phase in phases)
-                    {
-                        phase(target);
-                    }
-                }
-            }
-
-            public void ExecuteInParallel(IEnumerable<T> targets)
-            {
-                if(!ExecuteTestPhase(targets))
-                {
-                    return;
-                }
-                foreach(var phase in phases)
-                {
-                    foreach(var target in targets)
-                    {
-                        phase(target);
-                    }
-                }
-            }
-
-            public void Execute(IEnumerable<T> targets, bool serial)
-            {
-                if(serial)
-                {
-                    ExecuteInSerial(targets);
-                }
-                else
-                {
-                    ExecuteInParallel(targets);
-                }
-            }
-
-            private bool ExecuteTestPhase(IEnumerable<T> targets)
-            {
-                foreach(var test in testPhases)
-                {
-                    foreach(var target in targets)
-                    {
-                        if(!test(target))
-                        {
-                            return false;
-                        }
-                    }
-                }
-                return true;
-            }
-
-            private readonly List<Func<T, Boolean>> testPhases;
-            private readonly List<Action<T>> phases;
         }
 
         /// <summary>
