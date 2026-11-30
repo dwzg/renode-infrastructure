@@ -70,6 +70,15 @@ namespace Antmicro.Renode.UserInterface
             SetRecursively(@this.MasterTimeSource, source => source.ExecuteSinksOnTimeSourceThread = val);
         }
 
+        /// <summary>
+        /// Sets the maximum time interval granted at once when all CPUs wait for an interrupt and no timer event is due.
+        /// Requires executing CPUs on the time source thread. See <see cref="TimeSourceBase.IdleQuantum"/>.
+        /// </summary>
+        public static void SetGlobalIdleQuantum(this Emulation @this, TimeInterval interval)
+        {
+            SetRecursively(@this.MasterTimeSource, source => source.IdleQuantum = interval);
+        }
+
         public static bool SetSerialExecution(this Machine @this, bool val)
         {
             var previousValue = @this.LocalTimeSource.ExecuteInSerial;

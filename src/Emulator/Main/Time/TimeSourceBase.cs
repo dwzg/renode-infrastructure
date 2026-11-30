@@ -167,7 +167,7 @@ namespace Antmicro.Renode.Time
         /// <summary>
         /// Registers a provider of the time left to the nearest event that happens at a specific virtual time without being
         /// triggered by a sink, e.g., a timer of a clock source advanced by <see cref="TimePassed"/>.
-        /// It lets the time source know for how long nothing happens besides the execution of the sinks.
+        /// No time interval longer than a <see cref="Quantum"/> is granted across such an event (see <see cref="IdleQuantum"/>).
         /// </summary>
         public void RegisterNearestEventProvider(Func<TimeInterval> provider)
         {
@@ -242,6 +242,23 @@ namespace Antmicro.Renode.Time
         /// Sinks fall back to their own threads when they cannot execute inline, e.g., when single-stepping.
         /// </remarks>
         public bool ExecuteSinksOnTimeSourceThread { get; set; }
+
+        /// <summary>
+        /// Maximum time interval granted at once when all sinks are idle. Values lower than two quanta (the default) disable it.
+        /// Requires <see cref="ExecuteSinksOnTimeSourceThread"/>; supported by the master time source.
+        /// </summary>
+        /// <remarks>
+        /// When every sink is idle (e.g., all CPUs wait for an interrupt) and no event of a registered provider (e.g., a timer
+        /// of a clock source) or delayed action is due for some time, nothing can happen in the emulation during this time.
+        /// Instead of granting one <see cref="Quantum"/> after another, the time up to the nearest such event is granted at once,
+        /// rounded down to a multiple of <see cref="Quantum"/> and limited to <see cref="IdleQuantum"/>. The quantum in which
+        /// the event happens is granted as usual, so the synchronization of sinks with each other is unchanged.
+        /// What changes is the reaction to events from outside of the emulation (e.g., host input, monitor commands),
+        /// which arrive at an arbitrary virtual time anyway: when one arrives during an idle interval, it is synchronized with
+        /// the accuracy of <see cref="IdleQuantum"/> instead of <see cref="Quantum"/>. There are also fewer sync points,
+        /// so no idle intervals are used while <see cref="SyncHook"/> or <see cref="SinksReportedHook"/> have subscribers.
+        /// </remarks>
+        public TimeInterval IdleQuantum { get; set; }
 
         /// <summary>
         /// Gets or sets the flag indicating if the current thread is a safe thread executing sync phase.
@@ -408,7 +425,8 @@ namespace Antmicro.Renode.Time
             {
                 if(updateNearestSyncPoint)
                 {
-                    NearestSyncPoint += timeLimit.HasValue ? TimeInterval.Min(timeLimit.Value, Quantum) : Quantum;
+                    var interval = GetIntervalToNextSyncPoint();
+                    NearestSyncPoint += timeLimit.HasValue ? TimeInterval.Min(timeLimit.Value, interval) : interval;
                     updateNearestSyncPoint = false;
                     this.Trace($"Updated NearestSyncPoint to: {NearestSyncPoint}");
                 }
@@ -488,6 +506,11 @@ namespace Antmicro.Renode.Time
             this.Trace($"The end of {nameof(InnerExecute)} with result={!isBlocked}");
             return !isBlocked;
         }
+
+        /// <summary>
+        /// True if the time source can grant intervals longer than <see cref="Quantum"/> when all sinks are idle (see <see cref="IdleQuantum"/>).
+        /// </summary>
+        protected virtual bool SupportsIdleQuantum => false;
 
         /// <summary>
         /// Activates all slaves from source side perspective, i.e., tells them that there will be time granted in the nearest future.
@@ -684,6 +707,63 @@ namespace Antmicro.Renode.Time
 
         protected readonly HandlesCollection handles;
         protected readonly Stopwatch stopwatch;
+
+        /// <summary>
+        /// Returns the time interval to grant next: <see cref="Quantum"/>, or more when nothing can happen for a longer time (see <see cref="IdleQuantum"/>).
+        /// Must be called at a sync point, with <see cref="sync"/> taken.
+        /// </summary>
+        private TimeInterval GetIntervalToNextSyncPoint()
+        {
+            var quantum = Quantum;
+            var limit = IdleQuantum;
+            if(limit.Ticks < 2 * quantum.Ticks || quantum.Ticks == 0 || !SupportsIdleQuantum || !ExecuteSinksOnTimeSourceThread
+               || SyncHook != null || SinksReportedHook != null)
+            {
+                return quantum;
+            }
+
+            // sinks are executed on this thread, one at a time, only in these cases (see ExecuteGrantPhase)
+            if(handles.NotReady.Count > 0 || handles.Ready.Count == 0 || !(ExecuteInSerial || handles.Ready.Count == 1))
+            {
+                return quantum;
+            }
+
+            lock(delayedActions)
+            {
+                if(delayedActions.Count > 0)
+                {
+                    var when = delayedActions.Min.When.TimeElapsed;
+                    if(when <= NearestSyncPoint)
+                    {
+                        return quantum;
+                    }
+                    limit = TimeInterval.Min(limit, when - NearestSyncPoint);
+                }
+            }
+
+            lock(nearestEventProviders)
+            {
+                foreach(var provider in nearestEventProviders)
+                {
+                    limit = TimeInterval.Min(limit, provider());
+                }
+            }
+
+            if(limit.Ticks < 2 * quantum.Ticks)
+            {
+                return quantum;
+            }
+
+            for(var node = handles.Ready.First; node != null; node = node.Next)
+            {
+                if(!node.Value.IsSinkIdle)
+                {
+                    return quantum;
+                }
+            }
+
+            return TimeInterval.FromTicks(limit.Ticks / quantum.Ticks * quantum.Ticks);
+        }
 
         private void SynchronizeVirtualTime()
         {

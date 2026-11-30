@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2010-2025 Antmicro
+// Copyright (c) 2010-2026 Antmicro
 //
 // This file is licensed under the MIT License.
 // Full license text is available in 'licenses/MIT.txt'.
@@ -165,6 +165,8 @@ namespace Antmicro.Renode.Time
         /// The object of type <see cref="MasterTimeSource"> defines it's own time domain.
         /// </remarks>
         public override ITimeDomain Domain => this;
+
+        protected override bool SupportsIdleQuantum => true;
 
         private void Dispatcher(CancellationToken token)
         {
