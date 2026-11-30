@@ -96,6 +96,10 @@ namespace Antmicro.Renode.Utilities
         /// </summary>
         public void TryPulse()
         {
+            if(!HasWaiters)
+            {
+                return;
+            }
             ValidateGate();
 
             if(!condition())
@@ -109,6 +113,10 @@ namespace Antmicro.Renode.Utilities
         /// </summary>
         public void TryPulseAll()
         {
+            if(!HasWaiters)
+            {
+                return;
+            }
             ValidateGate();
 
             if(!condition())
@@ -116,6 +124,17 @@ namespace Antmicro.Renode.Utilities
                 PulseAllInner();
             }
         }
+
+        /// <summary>
+        /// True if any thread waits for the condition.
+        /// </summary>
+        /// <remarks>
+        /// Pulsing without waiters is a no-op, so <see cref="TryPulse"/> and <see cref="TryPulseAll"/> return early
+        /// without validating the gate and evaluating the condition. Both are relatively expensive and these methods
+        /// are called very often (e.g., on every state change of a <see cref="Antmicro.Renode.Time.TimeHandle"/>).
+        /// The waiters queue is only modified with the gate held, so a caller holding the gate reads an exact value.
+        /// </remarks>
+        public bool HasWaiters => waiters.Count > 0;
 
         private void PulseInner()
         {
