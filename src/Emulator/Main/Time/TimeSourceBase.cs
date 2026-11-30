@@ -31,7 +31,6 @@ namespace Antmicro.Renode.Time
         public TimeSourceBase()
         {
             virtualTimeSyncLock = new object();
-            isOnSyncPhaseThreadLock = new object();
 
             blockingEvent = new ManualResetEvent(true);
             delayedActions = new SortedSet<DelayedTask>();
@@ -209,18 +208,13 @@ namespace Antmicro.Renode.Time
         {
             get
             {
-                lock(isOnSyncPhaseThreadLock)
-                {
-                    return executeThreadId == Thread.CurrentThread.ManagedThreadId;
-                }
+                return executeThreadId == Environment.CurrentManagedThreadId;
             }
 
             private set
             {
-                lock(isOnSyncPhaseThreadLock)
-                {
-                    executeThreadId = value ? Thread.CurrentThread.ManagedThreadId : (int?)null;
-                }
+                // Managed thread IDs are positive, so 0 means that no thread executes the sync phase.
+                executeThreadId = value ? Environment.CurrentManagedThreadId : 0;
             }
         }
 
@@ -871,7 +865,7 @@ namespace Antmicro.Renode.Time
         private TimeInterval elapsedAtLastUpdate;
         private bool isBlocked;
         private bool updateNearestSyncPoint;
-        private int? executeThreadId;
+        private volatile int executeThreadId;
         private ulong delayedTaskId;
         private uint virtualTimeProgressBlockers;
         private TimeInterval quantum;
@@ -883,7 +877,6 @@ namespace Antmicro.Renode.Time
         private readonly TimeVariantValue hostTicksElapsed;
         private readonly SortedSet<DelayedTask> delayedActions;
         private readonly object virtualTimeSyncLock;
-        private readonly object isOnSyncPhaseThreadLock;
 
         private static readonly TimeInterval DefaultQuantum = TimeInterval.FromMicroseconds(100);
 
