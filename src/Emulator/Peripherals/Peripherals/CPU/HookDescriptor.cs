@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2010-2025 Antmicro
+// Copyright (c) 2010-2026 Antmicro
 //
 // This file is licensed under the MIT License.
 // Full license text is available in 'licenses/MIT.txt'.
@@ -26,6 +26,7 @@ namespace Antmicro.Renode.Peripherals.CPU
                 if(!hooks.ContainsKey(addr))
                 {
                     hooks[addr] = new Hook(addr, callback);
+                    anyNew = true;
                 }
 
                 hooks[addr].Callbacks.Add(callback);
@@ -35,11 +36,21 @@ namespace Antmicro.Renode.Peripherals.CPU
 
         public void ActivateNewHooks()
         {
+            // This is called before every execution of the CPU; usually there is nothing to do.
+            if(!anyNew)
+            {
+                return;
+            }
+
             lock(hooks)
             {
-                foreach(var newHook in hooks.Where(x => x.Value.IsNew))
+                anyNew = false;
+                foreach(var hook in hooks.Values)
                 {
-                    Activate(newHook.Value);
+                    if(hook.IsNew)
+                    {
+                        Activate(hook);
+                    }
                 }
             }
         }
@@ -214,6 +225,7 @@ namespace Antmicro.Renode.Peripherals.CPU
         private readonly Dictionary<ulong, Hook> hooks;
 
         bool isAnyInactive;
+        volatile bool anyNew;
 
         protected class Hook
         {
