@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2010-2022 Antmicro
+// Copyright (c) 2010-2026 Antmicro
 //
 // This file is licensed under the MIT License.
 // Full license text is available in 'licenses/MIT.txt'.
@@ -60,6 +60,15 @@ namespace Antmicro.Renode.UserInterface
             SetSerialExecutionRecursively(@this.MasterTimeSource, val);
         }
 
+        /// <summary>
+        /// Makes the time sources execute CPUs on their own threads in serial execution, avoiding thread hand-offs in every quantum.
+        /// See <see cref="TimeSourceBase.ExecuteSinksOnTimeSourceThread"/>.
+        /// </summary>
+        public static void SetGlobalSerialExecutionOnTimeSourceThread(this Emulation @this, bool val)
+        {
+            SetRecursively(@this.MasterTimeSource, source => source.ExecuteSinksOnTimeSourceThread = val);
+        }
+
         public static bool SetSerialExecution(this Machine @this, bool val)
         {
             var previousValue = @this.LocalTimeSource.ExecuteInSerial;
@@ -73,6 +82,15 @@ namespace Antmicro.Renode.UserInterface
             foreach(var sink in source.Sinks.OfType<TimeSourceBase>())
             {
                 SetSerialExecutionRecursively(sink, val);
+            }
+        }
+
+        private static void SetRecursively(TimeSourceBase source, System.Action<TimeSourceBase> setter)
+        {
+            setter(source);
+            foreach(var sink in source.Sinks.OfType<TimeSourceBase>())
+            {
+                SetRecursively(sink, setter);
             }
         }
 

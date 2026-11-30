@@ -680,6 +680,8 @@ namespace Antmicro.Renode.Peripherals.CPU
 
         public void ActivateNewHooks() => hooks.ActivateNewHooks();
 
+        protected override bool SupportsExecutionOnTimeSourceThread => true;
+
         public string DisassembleBlock(ulong addr = ulong.MaxValue, uint blockSize = 40, string triple = null, bool alternateDialect = false)
         {
             if(Disassembler == null)
