@@ -174,7 +174,7 @@ namespace Antmicro.Renode.Time
         {
             get
             {
-                var currentNode = (AreAllReadyForNewGrant ? ready : notReady).First;
+                var currentNode = FirstActiveNode;
                 while(currentNode != null)
                 {
                     var next = currentNode.Next;
@@ -183,6 +183,15 @@ namespace Antmicro.Renode.Time
                 }
             }
         }
+
+        /// <summary>
+        /// Gets the first node of the part of handles collection enumerated by <see cref="WithLinkedListNode"/>,
+        /// i.e. either not-ready-for-a-new-grant handles (if any) or ready ones (otherwise), or null if the collection is empty.
+        /// </summary>
+        /// <remarks>
+        /// Iterating from this node using <see cref="LinkedListNode{T}.Next"/> visits the same handles as <see cref="WithLinkedListNode"/>, without allocating.
+        /// </remarks>
+        public LinkedListNode<TimeHandle> FirstActiveNode => (AreAllReadyForNewGrant ? ready : notReady).First;
 
         /// <summary>
         /// Returns true if all handles in collection are in ready-for-a-new-grant state.
