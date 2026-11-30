@@ -780,7 +780,7 @@ namespace Antmicro.Renode.Time
 
             State = TimeSourceState.ExecutingSyncHook;
 
-            DelayedTask[] tasksAsArray;
+            DelayedTask[] tasksAsArray = null;
             TimeStamp timeNow;
             lock(delayedActions)
             {
@@ -789,17 +789,25 @@ namespace Antmicro.Renode.Time
 
                 State = TimeSourceState.ExecutingDelayedActions;
                 timeNow = new TimeStamp(ElapsedVirtualTime, Domain);
-                // we are not incrementing delayedTaskId here because DelayedTask object is only created temporarily for comparison,
-                // all operations on delayedActions are in the lock() blocks and delayedTaskId is never decremented so its current value
-                // is greater or equal to every currently existing DelayedTask object which is what we care for in this comparison
-                var tasksToExecute = delayedActions.GetViewBetween(DelayedTask.Zero, new DelayedTask(null, timeNow, delayedTaskId));
-                tasksAsArray = tasksToExecute.ToArray();
-                tasksToExecute.Clear();
+                // Most sync points have no delayed action due; check the earliest one first
+                // to avoid creating a view and an array of the due tasks in every sync round.
+                if(delayedActions.Count > 0 && delayedActions.Min.When.TimeElapsed <= timeNow.TimeElapsed)
+                {
+                    // we are not incrementing delayedTaskId here because DelayedTask object is only created temporarily for comparison,
+                    // all operations on delayedActions are in the lock() blocks and delayedTaskId is never decremented so its current value
+                    // is greater or equal to every currently existing DelayedTask object which is what we care for in this comparison
+                    var tasksToExecute = delayedActions.GetViewBetween(DelayedTask.Zero, new DelayedTask(null, timeNow, delayedTaskId));
+                    tasksAsArray = tasksToExecute.ToArray();
+                    tasksToExecute.Clear();
+                }
             }
 
-            foreach(var task in tasksAsArray)
+            if(tasksAsArray != null)
             {
-                task.What(timeNow);
+                foreach(var task in tasksAsArray)
+                {
+                    task.What(timeNow);
+                }
             }
             IsOnSyncPhaseThread = false;
             NumberOfSyncPoints++;
