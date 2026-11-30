@@ -211,6 +211,17 @@ namespace Antmicro.Renode.Time
         public bool ExecuteInSerial { get; set; }
 
         /// <summary>
+        /// Makes the time source thread execute time sinks that support it (see <see cref="IInlineTimeSink"/>) itself, instead of waking their threads.
+        /// Effective only with <see cref="ExecuteInSerial"/>.
+        /// </summary>
+        /// <remarks>
+        /// In serial execution only one sink executes at a time, so handing the execution over to the sink's thread and back for every
+        /// grant only adds latency, which dominates with small quanta. The order of execution and the handle protocol are unchanged.
+        /// Sinks fall back to their own threads when they cannot execute inline, e.g., when single-stepping.
+        /// </remarks>
+        public bool ExecuteSinksOnTimeSourceThread { get; set; }
+
+        /// <summary>
         /// Gets or sets the flag indicating if the current thread is a safe thread executing sync phase.
         /// </summary>
         public bool IsOnSyncPhaseThread
@@ -775,6 +786,10 @@ namespace Antmicro.Renode.Time
         private void ExecuteGrantPhase(LinkedListNode<TimeHandle> handle, TimeInterval quantum)
         {
             State = TimeSourceState.ReportingElapsedTime;
+            if(ExecuteInSerial && ExecuteSinksOnTimeSourceThread && handle.Value.TryGrantTimeIntervalAndExecuteInline(quantum))
+            {
+                return;
+            }
             handle.Value.GrantTimeInterval(quantum);
         }
 

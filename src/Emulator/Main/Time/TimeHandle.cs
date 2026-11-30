@@ -113,13 +113,15 @@ namespace Antmicro.Renode.Time
 
             // we should not assign this handle to TimeSink as the source might not be configured properly yet
             TimeSink = timeSink;
+            inlineSink = timeSink as IInlineTimeSink;
 
             monitorConditions = new();
 
             activeHandleCondition = CreateMonitorConditionObject(() => !DetachRequested && !Enabled && !interrupt);
             previousUnlatchCondition = CreateMonitorConditionObject(() => deferredUnlatch && SourceSideActive && !interrupt);
             unblockedCondition = CreateMonitorConditionObject(() => waitsToBeUnblocked && SourceSideActive && !interrupt);
-            timeGrantCondition = CreateMonitorConditionObject(() => !grantPending && Enabled && SourceSideActive && !interrupt);
+            // the sink's thread keeps waiting while the interval is executed inline (see TryGrantTimeIntervalAndExecuteInline)
+            timeGrantCondition = CreateMonitorConditionObject(() => (!grantPending && Enabled && SourceSideActive && !interrupt && !returnToSinkThread) || inlineExecutionInProgress);
             timeIsUsedCondition = CreateMonitorConditionObject(() => sinkSideInProgress || (SinkSideActive && grantPending));
             unlatchCondition = CreateMonitorConditionObject(() => latchLevel > 0);
 
@@ -199,6 +201,76 @@ namespace Antmicro.Renode.Time
                 NotifyStateChanged();
                 return true;
             }
+        }
+
+        /// <summary>
+        /// Grants a time interval to <see cref="ITimeSink"/> and executes it on the current thread,
+        /// if the sink implements <see cref="IInlineTimeSink"/> and its own thread waits for a time grant.
+        /// </summary>
+        /// <remarks>
+        /// It can be used by <see cref="ITimeSource"/> instead of <see cref="GrantTimeInterval"/> and, like it, must be followed by <see cref="WaitUntilDone"/>.
+        /// The state of the handle changes exactly as if the sink's thread obtained the interval with <see cref="RequestTimeInterval"/>,
+        /// executed it and reported back, so the time source sees no difference; only the thread hand-offs are avoided.
+        /// The sink's thread keeps waiting in <see cref="RequestTimeInterval"/> during the execution. If the sink does not finish the interval
+        /// (it reports back with <see cref="ReportBackAndBreak"/>) or can no longer execute inline (e.g., it is being paused), the waiting call
+        /// returns false, so the sink's thread continues as usual, e.g., requests the remaining part of the interval.
+        /// </remarks>
+        /// <returns>
+        /// True if the interval was granted and executed. False if nothing changed; <see cref="GrantTimeInterval"/> must be used then.
+        /// </returns>
+        public bool TryGrantTimeIntervalAndExecuteInline(TimeInterval interval)
+        {
+            if(inlineSink == null)
+            {
+                return false;
+            }
+
+            TimeInterval intervalToExecute;
+            using(MonitorSmartLock.Lock(innerLock))
+            {
+                // The sink's thread must be waiting for a grant in RequestTimeInterval, with nothing that would change the result of that call pending,
+                // so that the state after this block is the same as after GrantTimeInterval followed by the successful RequestTimeInterval.
+                if(!enabled || isBlocking || grantPending || delayGrant || interrupt || returnToSinkThread || !SourceSideActive || !SinkSideActive
+                   || !timeGrantCondition.HasWaiters || !inlineSink.CanExecuteInline)
+                {
+                    return false;
+                }
+
+                DebugHelper.Assert(IsReadyForNewTimeGrant, "Interval granted, but the handle is not ready for a new one.");
+                DebugHelper.Assert(!sinkSideInProgress, "Granted a new time interval, but the previous one is still processed.");
+                DebugHelper.Assert(reportedTimeResiduum == TimeInterval.Empty, "Reported time residuum should be empty at this point");
+
+                // as in GrantTimeInterval
+                sourceSideInProgress = true;
+                intervalGranted = interval;
+                finishedTimeInterval = false;
+
+                // as in RequestTimeInterval
+                intervalToExecute = intervalGranted + slaveTimeResiduum;
+                reportedTimeResiduum = slaveTimeResiduum;
+                slaveTimeResiduum = TimeInterval.Empty;
+                sinkSideInProgress = true;
+
+                inlineExecutionInProgress = true;
+            }
+
+            try
+            {
+                inlineSink.ExecuteInline(intervalToExecute);
+            }
+            finally
+            {
+                using(MonitorSmartLock.Lock(innerLock))
+                {
+                    inlineExecutionInProgress = false;
+                    if(isBlocking || !inlineSink.CanExecuteInline)
+                    {
+                        returnToSinkThread = true;
+                    }
+                    NotifyStateChanged();
+                }
+            }
+            return true;
         }
 
         /// <summary>
@@ -294,6 +366,8 @@ namespace Antmicro.Renode.Time
                     timeGrantCondition.Wait("Waiting for a time grant");
                     result = grantPending && !delayGrant && !interrupt;
                     delayGrant = false;
+                    // the interval was executed inline and the sink's thread has to continue (e.g., to finish it, see TryGrantTimeIntervalAndExecuteInline)
+                    returnToSinkThread = false;
                 }
 
                 if(!result)
@@ -933,8 +1007,17 @@ namespace Antmicro.Renode.Time
         private bool interrupt;
         private bool finishedTimeInterval;
         private volatile bool isDone;
+        /// <summary>
+        /// Set while the time source executes the sink on its own thread (see <see cref="TryGrantTimeIntervalAndExecuteInline"/>).
+        /// </summary>
+        private bool inlineExecutionInProgress;
+        /// <summary>
+        /// Makes the sink's thread waiting for a time grant return, so that it continues after an inline execution.
+        /// </summary>
+        private bool returnToSinkThread;
 
         private readonly object innerLock;
+        private readonly IInlineTimeSink inlineSink;
 
         private readonly MonitorCondition activeHandleCondition;
         private readonly MonitorCondition previousUnlatchCondition;

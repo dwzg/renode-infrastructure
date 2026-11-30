@@ -678,6 +678,8 @@ namespace Antmicro.Renode.Peripherals.CPU
 
         public void ActivateNewHooks() => hooks.ActivateNewHooks();
 
+        protected override bool SupportsExecutionOnTimeSourceThread => true;
+
         public string GetCurrentLLVMTriple(out ulong pc)
         {
             lock(executionLock)

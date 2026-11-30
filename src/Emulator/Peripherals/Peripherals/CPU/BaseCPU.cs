@@ -31,7 +31,7 @@ namespace Antmicro.Renode.Peripherals.CPU
     /// <see cref="BaseCPU"/> implements <see cref="ICluster{T}"/> interface
     /// to seamlessly handle either cluster or CPU as a parameter to different methods.
     /// </summary>
-    public abstract class BaseCPU : CPUCore, ICluster<BaseCPU>, ICPU, IDisposable, ITimeSink, IInitableCPU
+    public abstract class BaseCPU : CPUCore, ICluster<BaseCPU>, ICPU, IDisposable, ITimeSink, IInlineTimeSink, IInitableCPU
     {
         public virtual void InitFromElf(IELF elf)
         {
@@ -294,12 +294,43 @@ namespace Antmicro.Renode.Peripherals.CPU
 
         public override bool HasAnyHaltingCondition => base.HasAnyHaltingCondition || !Clocked || HaltedByDebugger;
 
+        /// <summary>
+        /// True if the current thread executes this CPU: it is the CPU thread or the time source thread executing the CPU
+        /// on behalf of the CPU thread (see <see cref="TimeSourceBase.ExecuteSinksOnTimeSourceThread"/>).
+        /// </summary>
         public bool OnPossessedThread
         {
             get
             {
+                var currentThreadId = Environment.CurrentManagedThreadId;
                 var cpuThreadLocal = cpuThread;
-                return cpuThreadLocal != null && Thread.CurrentThread.ManagedThreadId == cpuThreadLocal.ManagedThreadId;
+                if(cpuThreadLocal != null && currentThreadId == cpuThreadLocal.ManagedThreadId)
+                {
+                    return true;
+                }
+                return inlineExecutionThreadId == currentThreadId;
+            }
+        }
+
+        bool IInlineTimeSink.CanExecuteInline => SupportsExecutionOnTimeSourceThread && cpuThread != null && !isPaused && !isAborted && !disposing
+            && !currentHaltedState && !IsSingleStepMode && !DebuggerConnected && !enterStepModeAfterFinishingTimeInterval;
+
+        void IInlineTimeSink.ExecuteInline(TimeInterval interval)
+        {
+            DebugHelper.Assert(inlineExecutionThreadId == 0, "The CPU is already executed inline");
+            inlineExecutionThreadId = Environment.CurrentManagedThreadId;
+            try
+            {
+                // the executed code sees the same thread-specific context as on the CPU thread
+                using(TimeDomainsManager.Instance.OverrideCurrentThread(VirtualTimeStampProvider))
+                using(PseudorandomNumberGenerator.OverrideCurrentThreadStream(cpuThread?.Name))
+                {
+                    ExecuteGrantedInterval(interval, singleStep: false, skipThisRound: false);
+                }
+            }
+            finally
+            {
+                inlineExecutionThreadId = 0;
             }
         }
 
@@ -436,7 +467,7 @@ namespace Antmicro.Renode.Peripherals.CPU
         [Conditional("DEBUG")]
         protected void CheckCpuThreadId()
         {
-            if(Thread.CurrentThread != cpuThread)
+            if(!OnPossessedThread)
             {
                 throw new ArgumentException(
                     string.Format("Method called from a wrong thread. Expected {0}, but got {1}",
@@ -446,7 +477,7 @@ namespace Antmicro.Renode.Peripherals.CPU
 
         protected void CheckIfOnSynchronizedThread()
         {
-            if(Thread.CurrentThread.ManagedThreadId != cpuThread.ManagedThreadId)
+            if(!OnPossessedThread)
             {
                 this.Log(LogLevel.Warning, "An interrupt from the unsynchronized thread.");
             }
@@ -554,7 +585,8 @@ namespace Antmicro.Renode.Peripherals.CPU
             {
                 // cpuThread can get null as a result of `InnerPause` call
                 var cpuThreadCopy = cpuThread;
-                var onCpuThread = (cpuThreadCopy != null && Thread.CurrentThread.ManagedThreadId == cpuThreadCopy.ManagedThreadId);
+                // this includes the time source thread executing the CPU inline; the CPU thread is idle then and exits after the inline execution
+                var onCpuThread = OnPossessedThread;
 
                 InnerPause(onCpuThread, checkPauseGuard);
 
@@ -655,7 +687,7 @@ namespace Antmicro.Renode.Peripherals.CPU
                 using(this.TraceRegion("CPU loop"))
 #endif
                 using(var activityTracker = (DisposableWrapper)this.ObtainSinkActiveState())
-                using(TimeDomainsManager.Instance.RegisterCurrentThread(() => new TimeStamp(TimeHandle.TotalElapsedTime, TimeHandle.TimeSource.Domain)))
+                using(TimeDomainsManager.Instance.RegisterCurrentThread(VirtualTimeStampProvider))
                 {
                     try
                     {
@@ -985,6 +1017,11 @@ namespace Antmicro.Renode.Peripherals.CPU
 
         protected bool InDebugMode => DebuggerConnected && ShouldEnterDebugMode && IsSingleStepMode;
 
+        /// <summary>
+        /// True if the CPU can be executed by the time source thread (see <see cref="TimeSourceBase.ExecuteSinksOnTimeSourceThread"/>).
+        /// </summary>
+        protected virtual bool SupportsExecutionOnTimeSourceThread => false;
+
         protected bool IsSingleStepMode => executionMode == ExecutionMode.SingleStep;
 
         protected bool shouldEnterDebugMode;
@@ -1115,6 +1152,17 @@ namespace Antmicro.Renode.Peripherals.CPU
         private ulong instructionsLeftThisRound;
         private ulong instructionsExecutedThisRound;
         private bool enterStepModeAfterFinishingTimeInterval;
+
+        /// <summary>
+        /// Managed ID of the thread executing the CPU on behalf of the CPU thread, 0 if none.
+        /// </summary>
+        [Transient]
+        private volatile int inlineExecutionThreadId;
+
+        private Func<TimeStamp> VirtualTimeStampProvider => virtualTimeStampProvider ??= () => new TimeStamp(TimeHandle.TotalElapsedTime, TimeHandle.TimeSource.Domain);
+
+        [Transient]
+        private Func<TimeStamp> virtualTimeStampProvider;
         private readonly SealableValue<uint> performanceInMips = new SealableValue<uint>();
 
         private readonly object cpuThreadBodyLock = new object();
