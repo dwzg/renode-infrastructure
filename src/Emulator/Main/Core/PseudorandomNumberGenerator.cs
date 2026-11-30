@@ -83,6 +83,21 @@ namespace Antmicro.Renode.Core
             generator.Dispose();
         }
 
+        /// <summary>
+        /// Makes the current thread use the generator of the thread with the given name, until the returned scope is disposed.
+        /// </summary>
+        /// <remarks>
+        /// Each thread has its own generator, seeded with the thread's name, so that the numbers do not depend on how the threads interleave.
+        /// A thread executing code on behalf of another thread (e.g., the time source thread executing a CPU) uses that thread's
+        /// generator, so the executed code gets the same numbers as on its own thread.
+        /// </remarks>
+        public static StreamOverrideScope OverrideCurrentThreadStream(string threadName)
+        {
+            var previous = streamOverride;
+            streamOverride = threadName;
+            return new StreamOverrideScope(previous);
+        }
+
         private static int baseSeed = new Random().Next();
 
         private int GetSeedForThread()
@@ -97,6 +112,11 @@ namespace Antmicro.Renode.Core
                 throw new InvalidOperationException($"Cannot access {typeof(PseudorandomNumberGenerator)} from an unnamed thread.");
             }
 
+            return GetSeedForName(name);
+        }
+
+        private int GetSeedForName(string name)
+        {
             return Encoding.UTF8.GetBytes(name).Sum(x => (int)x) ^ baseSeed;
         }
 
@@ -104,26 +124,53 @@ namespace Antmicro.Renode.Core
         {
             lock(locker)
             {
+                var overrideName = streamOverride;
+                if(overrideName != null)
+                {
+                    return GetOrCreateGeneratorForName(overrideName, GetSeedForName(overrideName));
+                }
                 if(generator.Value != null)
                 {
                     return generator.Value;
                 }
                 var seed = GetSeedForThread();
-                var threadName = Thread.CurrentThread.Name;
-                if(generators.TryGetValue(threadName, out var rand))
-                {
-                    generator.Value = rand;
-                    return rand;
-                }
-                if(generators.Count == 0)
-                {
-                    Logger.Log(LogLevel.Info, "Pseudorandom Number Generator was created with seed: {0}", baseSeed);
-                }
-                rand = new Random(seed);
-                generators[threadName] = rand;
+                var rand = GetOrCreateGeneratorForName(Thread.CurrentThread.Name, seed);
                 generator.Value = rand;
                 return rand;
             }
+        }
+
+        private Random GetOrCreateGeneratorForName(string threadName, int seed)
+        {
+            if(generators.TryGetValue(threadName, out var rand))
+            {
+                return rand;
+            }
+            if(generators.Count == 0)
+            {
+                Logger.Log(LogLevel.Info, "Pseudorandom Number Generator was created with seed: {0}", baseSeed);
+            }
+            rand = new Random(seed);
+            generators[threadName] = rand;
+            return rand;
+        }
+
+        [ThreadStatic]
+        private static string streamOverride;
+
+        public readonly struct StreamOverrideScope : IDisposable
+        {
+            public StreamOverrideScope(string previous)
+            {
+                this.previous = previous;
+            }
+
+            public void Dispose()
+            {
+                streamOverride = previous;
+            }
+
+            private readonly string previous;
         }
 
         [Constructor]
