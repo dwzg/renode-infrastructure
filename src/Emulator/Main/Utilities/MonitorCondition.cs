@@ -100,7 +100,7 @@ namespace Antmicro.Renode.Utilities
             {
                 return;
             }
-            ValidateGate();
+            DebugValidateGate();
 
             if(!condition())
             {
@@ -117,7 +117,7 @@ namespace Antmicro.Renode.Utilities
             {
                 return;
             }
-            ValidateGate();
+            DebugValidateGate();
 
             if(!condition())
             {
@@ -152,6 +152,16 @@ namespace Antmicro.Renode.Utilities
             {
                 ReleaseWaiter();
             }
+        }
+
+        /// <remarks>
+        /// <see cref="TryPulse"/> and <see cref="TryPulseAll"/> are called very often (e.g., on every state change of a <see cref="Antmicro.Renode.Time.TimeHandle"/>),
+        /// so they validate the gate only in debug builds; <see cref="Wait"/>, <see cref="Pulse"/> and <see cref="PulseAll"/> always do.
+        /// </remarks>
+        [System.Diagnostics.Conditional("DEBUG")]
+        private void DebugValidateGate()
+        {
+            ValidateGate();
         }
 
         private void ValidateGate()
