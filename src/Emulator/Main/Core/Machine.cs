@@ -105,6 +105,7 @@ namespace Antmicro.Renode.Core
             if(localTimeSource != null)
             {
                 localTimeSource.TimePassed -= HandleTimeProgress;
+                (localTimeSource as TimeSourceBase)?.UnregisterNearestEventProvider(GetTimeToNearestClockEvent);
             }
 
             // Ordering below is due to the fact that the CPU can use other peripherals, e.g. Memory so it should be disposed first.
@@ -701,6 +702,14 @@ namespace Antmicro.Renode.Core
             {
                 clockSource.Advance(diff);
             }
+        }
+
+        /// <summary>
+        /// Returns the time left to the nearest event of the clock source, as advanced by <see cref="HandleTimeProgress"/>.
+        /// </summary>
+        private TimeInterval GetTimeToNearestClockEvent()
+        {
+            return IsHalted ? TimeInterval.Maximal : clockSource.NearestLimitIn;
         }
 
         public void RequestReset()
@@ -1310,6 +1319,7 @@ namespace Antmicro.Renode.Core
                 }
                 localTimeSource = value;
                 localTimeSource.TimePassed += HandleTimeProgress;
+                (localTimeSource as TimeSourceBase)?.RegisterNearestEventProvider(GetTimeToNearestClockEvent);
                 foreach(var timeSink in ownLifes.OfType<ITimeSink>())
                 {
                     localTimeSource.RegisterSink(timeSink);

@@ -180,6 +180,8 @@ namespace Antmicro.Renode.UserInterface.Commands
             {
                 emulation = EmulationManager.Instance.CurrentEmulation;
                 emulation.MasterTimeSource.TimePassed += _ => Update();
+                // reverts are checked whenever the time passes, so no longer intervals can be granted while one is queued
+                emulation.MasterTimeSource.RegisterNearestEventProvider(GetTimeToNearestRevert);
             }
 
             public override void QueueRevert(SerializableCommandInvocation command, TimeInterval offset)
@@ -193,6 +195,14 @@ namespace Antmicro.Renode.UserInterface.Commands
             protected override TimeInterval GetCurrentTime()
             {
                 return emulation.MasterTimeSource.ElapsedVirtualTime;
+            }
+
+            private TimeInterval GetTimeToNearestRevert()
+            {
+                lock(locker)
+                {
+                    return HasQueuedReverts ? TimeInterval.Empty : TimeInterval.Maximal;
+                }
             }
 
             protected override void Update()
@@ -356,6 +366,8 @@ namespace Antmicro.Renode.UserInterface.Commands
                 this.Trace($"sara: Next update {reverts.First.Value}");
                 UpdateSchedule(reverts.First.Value.Timestamp - now);
             }
+
+            protected bool HasQueuedReverts => reverts.Count > 0;
 
             protected virtual void Update()
             {

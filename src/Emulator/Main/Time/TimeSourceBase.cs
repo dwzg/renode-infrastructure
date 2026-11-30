@@ -164,6 +164,27 @@ namespace Antmicro.Renode.Time
             }
         }
 
+        /// <summary>
+        /// Registers a provider of the time left to the nearest event that happens at a specific virtual time without being
+        /// triggered by a sink, e.g., a timer of a clock source advanced by <see cref="TimePassed"/>.
+        /// It lets the time source know for how long nothing happens besides the execution of the sinks.
+        /// </summary>
+        public void RegisterNearestEventProvider(Func<TimeInterval> provider)
+        {
+            lock(nearestEventProviders)
+            {
+                nearestEventProviders.Add(provider);
+            }
+        }
+
+        public void UnregisterNearestEventProvider(Func<TimeInterval> provider)
+        {
+            lock(nearestEventProviders)
+            {
+                nearestEventProviders.Remove(provider);
+            }
+        }
+
         /// <see cref="ITimeSource.ReportHandleActive">
         public void ReportHandleActive()
         {
@@ -910,6 +931,7 @@ namespace Antmicro.Renode.Time
         private readonly TimeVariantValue virtualTicksElapsed;
         private readonly TimeVariantValue hostTicksElapsed;
         private readonly SortedSet<DelayedTask> delayedActions;
+        private readonly List<Func<TimeInterval>> nearestEventProviders = new List<Func<TimeInterval>>();
         private readonly object virtualTimeSyncLock;
 
         private static readonly TimeInterval DefaultQuantum = TimeInterval.FromMicroseconds(100);
