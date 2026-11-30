@@ -98,8 +98,7 @@ namespace Antmicro.Renode.Time
         public void UpdateHandle(LinkedListNode<TimeHandle> handle)
         {
             var isOnReadyList = handle.List == ready;
-            if((handle.Value.IsReadyForNewTimeGrant && isOnReadyList)
-               || (!handle.Value.IsReadyForNewTimeGrant && !isOnReadyList))
+            if(handle.Value.IsReadyForNewTimeGrant == isOnReadyList)
             {
                 return;
             }
