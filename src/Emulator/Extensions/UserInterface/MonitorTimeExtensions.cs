@@ -62,7 +62,7 @@ namespace Antmicro.Renode.UserInterface
 
         /// <summary>
         /// Makes the time sources execute CPUs on their own threads in serial execution (and a single CPU in any case),
-        /// avoiding thread hand-offs in every quantum.
+        /// avoiding thread hand-offs in every quantum. This is the default; pass false to have every CPU executed by its own thread.
         /// See <see cref="TimeSourceBase.ExecuteSinksOnTimeSourceThread"/>.
         /// </summary>
         public static void SetGlobalSerialExecutionOnTimeSourceThread(this Emulation @this, bool val)
