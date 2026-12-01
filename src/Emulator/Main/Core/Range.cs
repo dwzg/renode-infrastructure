@@ -282,20 +282,43 @@ namespace Antmicro.Renode.Core
             ranges.Clear();
         }
 
+        // These are called for every bus access (to check for locked ranges): loops instead of LINQ
+        // not to allocate a closure, a delegate and an enumerator each time.
         public bool ContainsOverlappingRange(Range range)
         {
-            return ranges.Any(existingRange => existingRange.Intersects(range));
+            foreach(var existingRange in ranges)
+            {
+                if(existingRange.Intersects(range))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         public bool ContainsWholeRange(Range range)
         {
             // Ranges are merged when added to the collection which means it's only possible if one of elements contains this whole range.
-            return ranges.Any(existingRange => existingRange.Contains(range));
+            foreach(var existingRange in ranges)
+            {
+                if(existingRange.Contains(range))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         public bool ContainsPoint(ulong point)
         {
-            return ranges.Any(existingRange => existingRange.Contains(point));
+            foreach(var existingRange in ranges)
+            {
+                if(existingRange.Contains(point))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         IEnumerator IEnumerable.GetEnumerator()
