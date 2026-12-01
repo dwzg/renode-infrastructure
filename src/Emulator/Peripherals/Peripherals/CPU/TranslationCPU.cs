@@ -2458,7 +2458,7 @@ namespace Antmicro.Renode.Peripherals.CPU
 
             public void Initialize()
             {
-                guard.Value = new object();
+                guard.Value = InitializedMarker;
             }
 
             public void InitializeForWriting(ulong address, SysbusAccessWidth width, ulong value)
@@ -2554,6 +2554,9 @@ namespace Antmicro.Renode.Peripherals.CPU
             private readonly ThreadLocal<object> guard;
 
             private readonly TranslationCPU parent;
+
+            // The guard is initialized on every bus access, so the marker is shared instead of being allocated each time.
+            private static readonly object InitializedMarker = new object();
         }
 
         protected enum TlibExecutionResult : ulong
