@@ -219,8 +219,9 @@ namespace Antmicro.Renode.Time
         /// so handing the execution over to the sink's thread and back for every grant only adds latency, which dominates with
         /// small quanta. The order of execution and the handle protocol are unchanged.
         /// Sinks fall back to their own threads when they cannot execute inline, e.g., when single-stepping.
+        /// Enabled by default; when disabled, every grant wakes the thread of the sink, as it did before this option existed.
         /// </remarks>
-        public bool ExecuteSinksOnTimeSourceThread { get; set; }
+        public bool ExecuteSinksOnTimeSourceThread { get; set; } = true;
 
         /// <summary>
         /// Gets or sets the flag indicating if the current thread is a safe thread executing sync phase.
