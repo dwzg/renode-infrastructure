@@ -486,6 +486,11 @@ namespace Antmicro.Renode.Peripherals.Bus
         /// <returns>True if any part of the <c>range</c> is locked for the given CPU (globally if <c>null</c> passed as <c>context</c>).</returns>
         public bool IsAddressRangeLocked(Range range, IPeripheral context = null)
         {
+            if(!anyAddressRangeLocked)
+            {
+                // This is checked for every bus access and usually no range has ever been locked.
+                return false;
+            }
             // The locked range is either mapped for the CPU context, or globally (that is the reason for the OR)
             return (lockedRangesCollectionByContext.TryGetValue(context, initiatorState: null, out var collection) && collection.ContainsOverlappingRange(range))
                 || lockedRangesCollectionByContext[null].ContainsOverlappingRange(range);
@@ -518,6 +523,10 @@ namespace Antmicro.Renode.Peripherals.Bus
 
                 using(Machine.ObtainPausedState(internalPause: true))
                 {
+                    if(locked)
+                    {
+                        anyAddressRangeLocked = true;
+                    }
                     RelockRange(range, locked, context);
 
                     lockedRangesCollectionByContext.WithStateCollection(context, stateMask: null, collection =>
@@ -2685,6 +2694,8 @@ namespace Antmicro.Renode.Peripherals.Bus
 
         private ContextKeyDictionary<PeripheralCollection, IReadOnlyPeripheralCollection> peripheralsCollectionByContext;
         private ContextKeyDictionary<MinimalRangesCollection, IReadOnlyMinimalRangesCollection> lockedRangesCollectionByContext;
+        // Set when the first range gets locked and never cleared.
+        private volatile bool anyAddressRangeLocked;
         private readonly List<BinaryFingerprint> binaryFingerprints;
 
         private readonly LRUCache<Tuple<ICPU, ulong>, Tuple<string, Symbol>> pcCache = new LRUCache<Tuple<ICPU, ulong>, Tuple<string, Symbol>>(10000);
@@ -2965,11 +2976,11 @@ namespace Antmicro.Renode.Peripherals.Bus
                         // Then this will fail and it's up to the caller to fall back to the global collection.
                         return cpuAllAccess.TryGetValue(key, out value);
                     }
-                    if(key != null && !cpuInStateCache.ContainsKey(key))
+                    var cache = globalCache;
+                    if(key != null && !cpuInStateCache.TryGetValue(key, out cache))
                     {
-                        cpuInStateCache[key] = new Dictionary<ulong, TValue>();
+                        cpuInStateCache[key] = cache = new Dictionary<ulong, TValue>();
                     }
-                    var cache = key == null ? globalCache : cpuInStateCache[key];
                     if(cache.TryGetValue(initiatorState.Value, out var cachedValue))
                     {
                         value = cachedValue;
