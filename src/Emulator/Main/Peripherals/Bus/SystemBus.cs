@@ -2483,7 +2483,8 @@ namespace Antmicro.Renode.Peripherals.Bus
 
         private bool TryGetTag(ulong address, out TagEntry? foundTag)
         {
-            var tagIdx = tags.Keys.BinarySearch(r => address.CompareTo(r.StartAddress));
+            // This is on the path of every bus access, hence no delegate (it would capture the address).
+            var tagIdx = FindTagIndexByStartAddress(address);
             if(tagIdx >= 0)
             {
                 // Direct hit - the address is the start address of a tag
@@ -2514,6 +2515,33 @@ namespace Antmicro.Renode.Peripherals.Bus
             // The earlier tag ends before the address
             foundTag = null;
             return false;
+        }
+
+        // Returns the index of the tag starting at the address or a bitwise complement
+        // of the index of the first tag starting above it, like BinarySearch.
+        private int FindTagIndexByStartAddress(ulong address)
+        {
+            var ranges = tags.Keys;
+            var first = 0;
+            var last = ranges.Count;
+            while(first != last)
+            {
+                var idx = (first + last) / 2;
+                var startAddress = ranges[idx].StartAddress;
+                if(address < startAddress)
+                {
+                    last = idx;
+                }
+                else if(address > startAddress)
+                {
+                    first = idx + 1;
+                }
+                else
+                {
+                    return idx;
+                }
+            }
+            return ~first;
         }
 
         private string EnterTag(string str, TagEntry tag)
@@ -2800,8 +2828,9 @@ namespace Antmicro.Renode.Peripherals.Bus
                 {
                     return emptyDisposable;
                 }
-                localContextStack.Value.Push((cpu, initiatorState));
-                return localContextStack.Value;
+                var stack = localContextStack.Value;
+                stack.Push((cpu, initiatorState));
+                return stack;
             }
 
             public void Dispose()
