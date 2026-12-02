@@ -541,8 +541,10 @@ namespace Antmicro.Renode.Core.Structure.Registers
 
         protected ulong ReadInner()
         {
+            // an array in a local: the loops below run for every access to the register
+            var fields = registerFieldsArray;
             CallBeforeReadHandlers(UnderlyingValue);
-            foreach(var registerField in registerFields)
+            foreach(var registerField in fields)
             {
                 UnderlyingValue = registerField.CallValueProviderHandler(UnderlyingValue);
             }
@@ -550,7 +552,7 @@ namespace Antmicro.Renode.Core.Structure.Registers
             var valueToRead = UnderlyingValue;
             // allocated only when a field changes: most reads don't change anything
             List<RegisterField> changedFields = null;
-            foreach(var registerField in registerFields)
+            foreach(var registerField in fields)
             {
                 if(!registerField.FieldMode.IsReadable())
                 {
@@ -570,7 +572,7 @@ namespace Antmicro.Renode.Core.Structure.Registers
                     (changedFields ??= new List<RegisterField>()).Add(registerField);
                 }
             }
-            foreach(var registerField in registerFields)
+            foreach(var registerField in fields)
             {
                 registerField.CallReadHandler(baseValue, UnderlyingValue);
             }
@@ -593,11 +595,12 @@ namespace Antmicro.Renode.Core.Structure.Registers
 
         protected void WriteInner(long offset, ulong value)
         {
+            var fields = registerFieldsArray;
             var baseValue = UnderlyingValue;
             var difference = UnderlyingValue ^ value;
             // allocated only when a field changes; a field is added at most once
             List<RegisterField> changedRegisters = null;
-            foreach(var registerField in registerFields)
+            foreach(var registerField in fields)
             {
                 //switch is OK, because write modes are exclusive.
                 switch(registerField.FieldMode.WriteBits())
@@ -669,7 +672,7 @@ namespace Antmicro.Renode.Core.Structure.Registers
                     break;
                 }
             }
-            foreach(var registerField in registerFields)
+            foreach(var registerField in fields)
             {
                 registerField.CallWriteHandler(baseValue, value);
             }
@@ -855,6 +858,7 @@ namespace Antmicro.Renode.Core.Structure.Registers
                 mask |= BitHelper.CalculateQuadWordMask(field.Width, field.Position);
             }
             definedFieldsMask = mask;
+            registerFieldsArray = registerFields.ToArray();
         }
 
         private void MarkNonResettable(int position, int width)
@@ -867,6 +871,9 @@ namespace Antmicro.Renode.Core.Structure.Registers
         private ulong resettableMask = ulong.MaxValue;
 
         private readonly List<RegisterField> registerFields = new List<RegisterField>();
+
+        // The same fields, for the loops of ReadInner and WriteInner
+        private RegisterField[] registerFieldsArray = new RegisterField[0];
 
         private readonly List<Tag> tags = new List<Tag>();
 
