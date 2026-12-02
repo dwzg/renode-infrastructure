@@ -272,6 +272,51 @@ namespace Antmicro.Renode.Utilities.Binding
             return wrappers;
         }
 
+        private static bool CanBeCalledDirectly(Type type)
+        {
+            // Only types that need no marshalling: the unmanaged function gets exactly the bits that are on the IL stack.
+            return type == typeof(void) || type == typeof(IntPtr) || type == typeof(UIntPtr)
+                || type == typeof(byte) || type == typeof(sbyte) || type == typeof(short) || type == typeof(ushort)
+                || type == typeof(int) || type == typeof(uint) || type == typeof(long) || type == typeof(ulong);
+        }
+
+        // Creates a delegate of the type of the import field that calls the native function with a `calli`,
+        // without a marshalled delegate in between. Returns null if the signature needs marshalling.
+        private Delegate CreateDirectImport(FieldInfo importField, IntPtr address, bool useExceptionWrapper)
+        {
+            var importType = importField.FieldType;
+            var invoke = importType.GetMethod("Invoke");
+            var paramTypes = invoke.GetParameters().Select(p => p.ParameterType).ToArray();
+            if(!CanBeCalledDirectly(invoke.ReturnType) || !paramTypes.All(CanBeCalledDirectly))
+            {
+                return null;
+            }
+
+            var paramTypesWithWrappersType = new Type[] { wrappersType }.Concat(paramTypes).ToArray();
+            var method = new DynamicMethod(importField.Name, invoke.ReturnType, paramTypesWithWrappersType, wrappersType, skipVisibility: true);
+            var il = method.GetILGenerator();
+
+            for(int i = 0; i < paramTypes.Length; ++i)
+            {
+                il.Emit(OpCodes.Ldarg, 1 + i);
+            }
+            il.Emit(OpCodes.Ldc_I8, address.ToInt64());
+            il.Emit(OpCodes.Conv_I);
+            il.EmitCalli(OpCodes.Calli, CallingConvention.Cdecl, invoke.ReturnType, paramTypes);
+
+            if(useExceptionWrapper)
+            {
+                var throwExceptions = typeof(ExceptionKeeper).GetMethod(nameof(ExceptionKeeper.ThrowExceptions));
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Ldfld, exceptionKeeperField);
+                il.EmitCall(OpCodes.Call, throwExceptions, null);
+            }
+
+            il.Emit(OpCodes.Ret);
+
+            return method.CreateDelegate(importType, wrappersObj);
+        }
+
         private Delegate WrapImport(FieldInfo importField, FieldInfo innerField)
         {
             var throwExceptions = typeof(ExceptionKeeper).GetMethod(nameof(ExceptionKeeper.ThrowExceptions));
@@ -315,6 +360,12 @@ namespace Antmicro.Renode.Utilities.Binding
                 try
                 {
                     var address = SharedLibraries.GetSymbolAddress(libraryAddress, cName);
+                    var direct = CreateDirectImport(field, address, attribute.UseExceptionWrapper);
+                    if(direct != null)
+                    {
+                        field.SetValue(classToBind, direct);
+                        continue;
+                    }
                     // Dynamically create a non-generic delegate type and make one from a function pointer
                     var invoke = field.FieldType.GetMethod("Invoke");
                     var delegateType = DelegateTypeFromParamsAndReturn(invoke.GetParameters().Select(p => p.ParameterType), invoke.ReturnType);
