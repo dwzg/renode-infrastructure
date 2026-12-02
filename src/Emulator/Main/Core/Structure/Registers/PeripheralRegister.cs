@@ -548,7 +548,10 @@ namespace Antmicro.Renode.Core.Structure.Registers
             CallBeforeReadHandlers(UnderlyingValue);
             foreach(var registerField in fields)
             {
-                UnderlyingValue = registerField.CallValueProviderHandler(UnderlyingValue);
+                if(registerField.HasValueProviderCallback)
+                {
+                    UnderlyingValue = registerField.CallValueProviderHandler(UnderlyingValue);
+                }
             }
             var baseValue = UnderlyingValue;
             var valueToRead = UnderlyingValue & ~unreadableFieldsMask;
@@ -573,7 +576,10 @@ namespace Antmicro.Renode.Core.Structure.Registers
             }
             foreach(var registerField in fields)
             {
-                registerField.CallReadHandler(baseValue, UnderlyingValue);
+                if(registerField.HasReadCallback)
+                {
+                    registerField.CallReadHandler(baseValue, UnderlyingValue);
+                }
             }
             if(changedFields != null)
             {
@@ -652,7 +658,10 @@ namespace Antmicro.Renode.Core.Structure.Registers
             }
             foreach(var registerField in fields)
             {
-                registerField.CallWriteHandler(baseValue, value);
+                if(registerField.HasWriteCallback)
+                {
+                    registerField.CallWriteHandler(baseValue, value);
+                }
             }
             if(changedRegisters != null)
             {

@@ -213,13 +213,37 @@ namespace Antmicro.Renode.Core.Structure.Registers
 
             public new int Width => base.Width;
 
-            public Action<T, T> ReadCallback { get; set; }
+            public Action<T, T> ReadCallback
+            {
+                get => readCallback;
+                set
+                {
+                    readCallback = value;
+                    HasReadCallback = value != null;
+                }
+            }
 
-            public Action<T, T> WriteCallback { get; set; }
+            public Action<T, T> WriteCallback
+            {
+                get => writeCallback;
+                set
+                {
+                    writeCallback = value;
+                    HasWriteCallback = value != null;
+                }
+            }
 
             public Action<T, T> ChangeCallback { get; set; }
 
-            public Func<T, T> ValueProviderCallback { get; set; }
+            public Func<T, T> ValueProviderCallback
+            {
+                get => valueProviderCallback;
+                set
+                {
+                    valueProviderCallback = value;
+                    HasValueProviderCallback = value != null;
+                }
+            }
 
             public Action<T, T> ShadowReloadCallback { get; set; }
 
@@ -253,6 +277,10 @@ namespace Antmicro.Renode.Core.Structure.Registers
                 }
                 parentValue = UnfilterValue(parentValue, binary);
             }
+
+            private Action<T, T> readCallback;
+            private Action<T, T> writeCallback;
+            private Func<T, T> valueProviderCallback;
         }
 
         private abstract class RegisterField
@@ -278,6 +306,13 @@ namespace Antmicro.Renode.Core.Structure.Registers
             /// ValueProviderCallback that has not been called.
             /// </returns>
             public abstract Tuple<string, bool> DumpValue(bool allowSideEffects = false);
+
+            // Kept here so that the register can skip the fields without a callback without a virtual call
+            public bool HasReadCallback { get; protected set; }
+
+            public bool HasWriteCallback { get; protected set; }
+
+            public bool HasValueProviderCallback { get; protected set; }
 
             public readonly int Position;
             public readonly int Width;
