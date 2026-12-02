@@ -281,6 +281,7 @@ namespace Antmicro.Renode.Core.Structure.Registers
 
             public readonly int Position;
             public readonly int Width;
+            public readonly ulong Mask;
             public readonly string Name;
             public readonly FieldMode FieldMode;
 
@@ -294,6 +295,7 @@ namespace Antmicro.Renode.Core.Structure.Registers
                 this.Position = position;
                 this.FieldMode = fieldMode;
                 this.Width = width;
+                this.Mask = BitHelper.CalculateQuadWordMask(width, position);
                 this.Name = name;
             }
 

@@ -306,6 +306,8 @@ namespace Antmicro.Renode.Core.Structure.Registers
             if(allowedValue != null)
             {
                 ThrowIfAllowedValueDoesNotFitInWidth(width, allowedValue.Value, name);
+                allowedTagValuesMask |= BitHelper.CalculateQuadWordMask(width, position);
+                allowedTagValues |= allowedValue.Value << position;
             }
 
             tags.Add(new Tag
@@ -549,27 +551,24 @@ namespace Antmicro.Renode.Core.Structure.Registers
                 UnderlyingValue = registerField.CallValueProviderHandler(UnderlyingValue);
             }
             var baseValue = UnderlyingValue;
-            var valueToRead = UnderlyingValue;
+            var valueToRead = UnderlyingValue & ~unreadableFieldsMask;
             // allocated only when a field changes: most reads don't change anything
             List<RegisterField> changedFields = null;
-            foreach(var registerField in fields)
+            if(hasFieldsChangedByRead)
             {
-                if(!registerField.FieldMode.IsReadable())
+                foreach(var registerField in fields)
                 {
-                    BitHelper.ClearBits(ref valueToRead, registerField.Position, registerField.Width);
-                }
-
-                if(registerField.FieldMode.IsFlagSet(FieldMode.ReadToClear)
-                   && BitHelper.AreAnyBitsSet(UnderlyingValue, registerField.Position, registerField.Width))
-                {
-                    BitHelper.ClearBits(ref UnderlyingValue, registerField.Position, registerField.Width);
-                    (changedFields ??= new List<RegisterField>()).Add(registerField);
-                }
-                if(registerField.FieldMode.IsFlagSet(FieldMode.ReadToSet)
-                   && !BitHelper.AreAllBitsSet(UnderlyingValue, registerField.Position, registerField.Width))
-                {
-                    BitHelper.SetBits(ref UnderlyingValue, registerField.Position, registerField.Width);
-                    (changedFields ??= new List<RegisterField>()).Add(registerField);
+                    var mask = registerField.Mask;
+                    if(registerField.FieldMode.IsFlagSet(FieldMode.ReadToClear) && (UnderlyingValue & mask) != 0)
+                    {
+                        UnderlyingValue &= ~mask;
+                        (changedFields ??= new List<RegisterField>()).Add(registerField);
+                    }
+                    if(registerField.FieldMode.IsFlagSet(FieldMode.ReadToSet) && (~UnderlyingValue & mask) != 0)
+                    {
+                        UnderlyingValue |= mask;
+                        (changedFields ??= new List<RegisterField>()).Add(registerField);
+                    }
                 }
             }
             foreach(var registerField in fields)
@@ -602,74 +601,53 @@ namespace Antmicro.Renode.Core.Structure.Registers
             List<RegisterField> changedRegisters = null;
             foreach(var registerField in fields)
             {
+                var mask = registerField.Mask;
+                ulong changedBits;
                 //switch is OK, because write modes are exclusive.
                 switch(registerField.FieldMode.WriteBits())
                 {
                 case FieldMode.Write:
-                    if(BitHelper.AreAnyBitsSet(difference, registerField.Position, registerField.Width))
-                    {
-                        BitHelper.UpdateWith(ref UnderlyingValue, value, registerField.Position, registerField.Width);
-                        (changedRegisters ??= new List<RegisterField>()).Add(registerField);
-                    }
+                    changedBits = difference & mask;
+                    UnderlyingValue ^= changedBits;
                     break;
                 case FieldMode.Set:
-                    var setRegisters = value & (~UnderlyingValue);
-                    if(BitHelper.AreAnyBitsSet(setRegisters, registerField.Position, registerField.Width))
-                    {
-                        BitHelper.OrWith(ref UnderlyingValue, setRegisters, registerField.Position, registerField.Width);
-                        (changedRegisters ??= new List<RegisterField>()).Add(registerField);
-                    }
+                    changedBits = value & ~UnderlyingValue & mask;
+                    UnderlyingValue |= changedBits;
                     break;
                 case FieldMode.WriteOneToToggle:
-                    if(BitHelper.AreAnyBitsSet(value, registerField.Position, registerField.Width))
-                    {
-                        BitHelper.XorWith(ref UnderlyingValue, value, registerField.Position, registerField.Width);
-                        (changedRegisters ??= new List<RegisterField>()).Add(registerField);
-                    }
+                    changedBits = value & mask;
+                    UnderlyingValue ^= changedBits;
                     break;
                 case FieldMode.WriteOneToClear:
-                    if(BitHelper.AreAnyBitsSet((~difference & value), registerField.Position, registerField.Width))
-                    {
-                        BitHelper.AndWithNot(ref UnderlyingValue, value, registerField.Position, registerField.Width);
-                        (changedRegisters ??= new List<RegisterField>()).Add(registerField);
-                    }
+                    changedBits = value & UnderlyingValue & mask;
+                    UnderlyingValue &= ~changedBits;
                     break;
                 case FieldMode.WriteZeroToClear:
-                    if(BitHelper.AreAnyBitsSet((difference & UnderlyingValue), registerField.Position, registerField.Width))
-                    {
-                        BitHelper.AndWithNot(ref UnderlyingValue, ~value, registerField.Position, registerField.Width);
-                        (changedRegisters ??= new List<RegisterField>()).Add(registerField);
-                    }
+                    changedBits = ~value & UnderlyingValue & mask;
+                    UnderlyingValue &= ~changedBits;
                     break;
                 case FieldMode.WriteZeroToSet:
-                    var negSetRegisters = ~value & (~UnderlyingValue);
-                    if(BitHelper.AreAnyBitsSet(negSetRegisters, registerField.Position, registerField.Width))
-                    {
-                        BitHelper.OrWith(ref UnderlyingValue, negSetRegisters, registerField.Position, registerField.Width);
-                        (changedRegisters ??= new List<RegisterField>()).Add(registerField);
-                    }
+                    changedBits = ~value & ~UnderlyingValue & mask;
+                    UnderlyingValue |= changedBits;
                     break;
                 case FieldMode.WriteZeroToToggle:
-                    if(BitHelper.AreAnyBitsSet(~value, registerField.Position, registerField.Width))
-                    {
-                        BitHelper.XorWith(ref UnderlyingValue, ~value, registerField.Position, registerField.Width);
-                        (changedRegisters ??= new List<RegisterField>()).Add(registerField);
-                    }
+                    changedBits = ~value & mask;
+                    UnderlyingValue ^= changedBits;
                     break;
                 case FieldMode.WriteToClear:
-                    if(BitHelper.AreAnyBitsSet(UnderlyingValue, registerField.Position, registerField.Width))
-                    {
-                        BitHelper.ClearBits(ref UnderlyingValue, registerField.Position, registerField.Width);
-                        (changedRegisters ??= new List<RegisterField>()).Add(registerField);
-                    }
+                    changedBits = UnderlyingValue & mask;
+                    UnderlyingValue &= ~changedBits;
                     break;
                 case FieldMode.WriteToSet:
-                    if(!BitHelper.AreAllBitsSet(UnderlyingValue, registerField.Position, registerField.Width))
-                    {
-                        BitHelper.SetBits(ref UnderlyingValue, registerField.Position, registerField.Width);
-                        (changedRegisters ??= new List<RegisterField>()).Add(registerField);
-                    }
+                    changedBits = ~UnderlyingValue & mask;
+                    UnderlyingValue |= changedBits;
                     break;
+                default:
+                    continue;
+                }
+                if(changedBits != 0)
+                {
+                    (changedRegisters ??= new List<RegisterField>()).Add(registerField);
                 }
             }
             foreach(var registerField in fields)
@@ -775,18 +753,8 @@ namespace Antmicro.Renode.Core.Structure.Registers
 
         private bool InvalidTagValues(long offset, ulong originalValue, out string log)
         {
-            ulong allowedValuesMask = 0;
-            ulong allowedValues = 0;
-
-            foreach(var tag in tags)
-            {
-                if(tag.AllowedValue == null)
-                {
-                    continue;
-                }
-                allowedValuesMask |= BitHelper.CalculateQuadWordMask(tag.Width, tag.Position);
-                allowedValues |= tag.AllowedValue.Value << tag.Position;
-            }
+            var allowedValuesMask = allowedTagValuesMask;
+            var allowedValues = allowedTagValues;
 
             var invalidBits = (allowedValues ^ originalValue) & allowedValuesMask;
             if(invalidBits == 0)
@@ -853,11 +821,20 @@ namespace Antmicro.Renode.Core.Structure.Registers
         private void RecalculateFieldMask()
         {
             var mask = 0UL;
+            var unreadableMask = 0UL;
+            var changedByRead = false;
             foreach(var field in registerFields)
             {
-                mask |= BitHelper.CalculateQuadWordMask(field.Width, field.Position);
+                mask |= field.Mask;
+                if(!field.FieldMode.IsReadable())
+                {
+                    unreadableMask |= field.Mask;
+                }
+                changedByRead |= field.FieldMode.IsFlagSet(FieldMode.ReadToClear | FieldMode.ReadToSet);
             }
             definedFieldsMask = mask;
+            unreadableFieldsMask = unreadableMask;
+            hasFieldsChangedByRead = changedByRead;
             registerFieldsArray = registerFields.ToArray();
         }
 
@@ -867,6 +844,16 @@ namespace Antmicro.Renode.Core.Structure.Registers
         }
 
         private ulong definedFieldsMask;
+
+        // Bits of the fields that read as zero
+        private ulong unreadableFieldsMask;
+
+        // True if reading can change the value of any field (ReadToClear, ReadToSet)
+        private bool hasFieldsChangedByRead;
+
+        // Bits of the tags with an allowed value, and these values
+        private ulong allowedTagValuesMask;
+        private ulong allowedTagValues;
 
         private ulong resettableMask = ulong.MaxValue;
 
